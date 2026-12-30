@@ -3,7 +3,7 @@
 A first-principles Nonlinear Model Predictive Controller built from scratch in Python using **CasADi** and **IPOPT**. The controller swings an underactuated inverted pendulum from the downward equilibrium ($\theta = \pi$) to the upright position ($\theta = 0$) and balances it while strictly respecting motor force limits and physical track boundaries.
 
 ![Nonlinear MPC Swing-Up with Predicted Horizon](assets/mpc_swingup.gif)
-*Phase 2: Nonlinear swing-up from $\theta = \pi$. The cyan dashed curve shows the controller's live 1.8 s predicted trajectory (ghost horizon), staying strictly inside the $\pm 1.5\text{ m}$ track walls.*
+*Phase 2: Nonlinear swing-up from ($\theta = \pi$). The cyan dashed curve shows the controller's live 1.8 s predicted trajectory (ghost horizon), staying strictly inside the ($\pm 1.5\text{ m}$) track walls.*
 
 ---
 
@@ -30,7 +30,7 @@ Rather than using a pre-built control toolbox or a linearized model, the full no
    * **Warm-Starting:** Shifts each frame's optimal state and control trajectory forward by one step to initialize the next solve.
 
 ### First-Principles Derivation
-![Hand-Derived Dynamics and NLP Formulation](assets/math_notebook.jpg)
+![Hand-Derived Dynamics and NLP Formulation](assets/mpc_notes.pdf)
 
 ---
 
