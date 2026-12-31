@@ -1,0 +1,54 @@
+<mujoco model="cartpole">
+  <!-- 500 Hz internal physics using RK4 (15 substeps per 0.03s MPC frame) -->
+  <option timestep="0.002" integrator="RK4" gravity="0 0 -9.81"/>
+
+  <visual>
+    <headlight diffuse="0.7 0.7 0.7" ambient="0.3 0.3 0.3" specular="0.1 0.1 0.1"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+  </visual>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" width="512" height="512"
+             rgb1="0.15 0.18 0.22" rgb2="0.20 0.24 0.29"/>
+    <material name="grid_mat" texture="grid" texrepeat="6 6" reflectance="0.15"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 -2 3" dir="0 0.5 -1" directional="true"/>
+    <geom name="floor" type="plane" size="4 4 0.1" material="grid_mat"/>
+
+    <!-- Track rail elevated at z = 0.65m so the hanging pole clears the floor -->
+    <geom name="rail" type="capsule" fromto="-1.55 0 0.65 1.55 0 0.65"
+          size="0.015" rgba="0.7 0.7 0.75 1" contype="0" conaffinity="0"/>
+
+    <!-- Visual track end-stops at +/- 1.5m -->
+    <geom name="wall_left" type="box" pos="-1.53 0 0.65" size="0.03 0.06 0.12"
+          rgba="0.8 0.25 0.25 0.9" contype="0" conaffinity="0"/>
+    <geom name="wall_right" type="box" pos="1.53 0 0.65" size="0.03 0.06 0.12"
+          rgba="0.8 0.25 0.25 0.9" contype="0" conaffinity="0"/>
+
+    <!-- Sliding Cart (M = 1.0 kg, width = 0.30 m -> half-width = 0.15 m) -->
+    <body name="cart" pos="0 0 0.65">
+      <joint name="slider" type="slide" axis="1 0 0"
+             limited="true" range="-1.35 1.35" damping="0.05"/>
+      <geom name="cart_geom" type="box" size="0.15 0.08 0.05"
+            mass="1.0" rgba="0.15 0.45 0.85 1"/>
+
+      <!-- Hinged Pole: axis="0 1 0" means theta=0 is +Z (up), theta>0 tilts +X (right) -->
+      <body name="pole" pos="0 0 0">
+        <joint name="hinge" type="hinge" axis="0 1 0" damping="0.005"/>
+        <!-- Lightweight rod + weighted bob at l = 0.5m to match point-mass model closely -->
+        <geom name="pole_rod" type="capsule" fromto="0 0 0 0 0 0.5"
+              size="0.015" mass="0.005" rgba="0.9 0.2 0.2 1" contype="0" conaffinity="0"/>
+        <geom name="pole_bob" type="sphere" pos="0 0 0.5"
+              size="0.045" mass="0.095" rgba="0.95 0.75 0.15 1" contype="0" conaffinity="0"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <!-- Motor applying force F in [-15, 15] N directly to the cart slider -->
+  <actuator>
+    <motor name="cart_motor" joint="slider" gear="1"
+           ctrllimited="true" ctrlrange="-15 15"/>
+  </actuator>
+</mujoco>
