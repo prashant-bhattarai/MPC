@@ -63,7 +63,7 @@ source venv/bin/activate
 pip install numpy matplotlib casadi
 
 # 4. Run the simulation
-python mpc_sim.py
+python main.py
 ```
 ---
 
