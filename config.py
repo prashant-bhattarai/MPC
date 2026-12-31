@@ -7,6 +7,8 @@ class PhysicsParams:
     m: float = 0.1               # Pendulum mass (kg)
     l: float = 0.5               # Distance to pendulum center of mass (m)
     g: float = 9.81              # Gravity (m/s^2)
+    b_x: float = 0.0               # Cart viscous friction (N*s/m)
+    b_theta: float = 0.0           # Pendulum pivot viscous damping (N*m*s/rad)
     x_max: float = 1.5           # Physical track wall position (+/- m)
     cart_half_width: float = 0.15  # Half-width of cart body (m)
 
@@ -33,3 +35,7 @@ class MPCParams:
     wn_xdot: float = 10.0
     wn_theta: float = 500.0
     wn_thetadot: float = 50.0
+
+    # Soft constraint (slack) penalties for track boundaries
+    w_slack_lin: float = 1000.0
+    w_slack_quad: float = 5000.0

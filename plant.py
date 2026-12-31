@@ -14,19 +14,28 @@ class CartPolePlant:
         self.state = np.array(initial_state, dtype=float).copy()        #Set the plant to a starting state
         return self.state.copy()
 
+    #Simulate a sudden external poke
+    def apply_impulse(self, delta_theta_dot: float = 0.0, delta_x_dot: float = 0.0) -> np.ndarray:
+        self.state[1] += delta_x_dot
+        self.state[3] += delta_theta_dot
+        return self.state.copy()
+
     def get_derivatives(self, state: np.ndarray, force: float) -> np.ndarray:
         x, x_dot, theta, theta_dot = state
         sin_t = np.sin(theta)
         cos_t = np.cos(theta)
 
+        f_eff = force - self.p.b_x * x_dot
+
         num = (
-            force
+            f_eff
             + self.p.m * self.p.l * (theta_dot**2) * sin_t
             - self.p.m * self.p.g * sin_t * cos_t
+            + (self.p.b_theta / self.p.l) * theta_dot * cos_t
         )
         den = self.p.M + self.p.m - self.p.m * (cos_t**2)
         x_acc = num / den
-        theta_acc = (self.p.g * sin_t - x_acc * cos_t) / self.p.l
+        theta_acc = (self.p.g * sin_t - x_acc * cos_t - (self.p.b_theta / (self.p.m * self.p.l)) * theta_dot) / self.p.l
 
         return np.array([x_dot, x_acc, theta_dot, theta_acc])
 

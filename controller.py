@@ -48,6 +48,7 @@ class NonlinearMPC:
         self.opti = ca.Opti()
         self.X = self.opti.variable(4, N + 1)
         self.U = self.opti.variable(1, N)
+        self.S = self.opti.variable(1, N + 1)
         self.X0 = self.opti.parameter(4)
 
         cost = 0
@@ -60,6 +61,8 @@ class NonlinearMPC:
                 + self.c.w_theta * (1 - ca.cos(self.X[2, k]))
                 + self.c.w_thetadot * self.X[3, k]**2
                 + self.c.w_u * self.U[0, k]**2
+                + self.c.w_slack_lin * self.S[0, k]
+                + self.c.w_slack_quad * self.S[0, k]**2
             )
             self.opti.subject_to(
                 self.X[:, k + 1] == self.f_rk4(self.X[:, k], self.U[:, k], dt)
@@ -71,12 +74,16 @@ class NonlinearMPC:
             + self.c.wn_xdot * self.X[1, N]**2
             + self.c.wn_theta * (1 - ca.cos(self.X[2, N]))
             + self.c.wn_thetadot * self.X[3, N]**2
+            + self.c.w_slack_lin * self.S[0, N]
+            + self.c.w_slack_quad * self.S[0, N]**2
         )
         self.opti.minimize(cost)
 
         # Hard actuator & cart-width-adjusted track constraints
         self.opti.subject_to(self.opti.bounded(-self.c.F_max, self.U, self.c.F_max))
-        self.opti.subject_to(self.opti.bounded(-self.p.x_limit, self.X[0, :], self.p.x_limit))
+        self.opti.subject_to(self.S >= 0)
+        self.opti.subject_to(self.X[0, :] <= self.p.x_limit + self.S)
+        self.opti.subject_to(self.X[0, :] >= -self.p.x_limit - self.S)
 
         s_opts = {
             'print_level': 0,
@@ -102,6 +109,7 @@ class NonlinearMPC:
 
         self.opti.set_initial(self.X, X_guess)
         self.opti.set_initial(self.U, U_guess)
+        self.opti.set_initial(self.S, 0.0)
 
     def compute_control(self, state: np.ndarray):
         self.opti.set_value(self.X0, state)
@@ -111,14 +119,17 @@ class NonlinearMPC:
             sol = self.opti.solve()
             X_sol = np.array(sol.value(self.X))
             U_sol = np.array(sol.value(self.U)).flatten()
+            S_sol = np.array(sol.value(self.S)).flatten()
         except RuntimeError as e:
             print(f"Solver fallback triggered: {e}")
             X_sol = np.array(self.opti.debug.value(self.X))
             U_sol = np.array(self.opti.debug.value(self.U)).flatten()
+            S_sol = np.array(self.opti.debug.value(self.S)).flatten()
         solve_ms = (time.perf_counter() - t_start) * 1000.0
 
         # Warm-start next frame by shifting the solution left by 1 step
         self.opti.set_initial(self.X, np.hstack([X_sol[:, 1:], X_sol[:, -1:]]))
         self.opti.set_initial(self.U, np.append(U_sol[1:], U_sol[-1]).reshape(1, -1))
+        self.opti.set_initial(self.S, np.append(S_sol[1:], S_sol[-1]).reshape(1, -1))
 
-        return float(U_sol[0]), X_sol, solve_ms
+        return float(U_sol[0]), X_sol, solve_ms, float(np.max(S_sol))
