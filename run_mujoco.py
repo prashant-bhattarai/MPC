@@ -1,31 +1,67 @@
 import time
 import numpy as np
 import mujoco
-import mujoco.viewer
+import glfw
 
 from config import PhysicsParams, MPCParams
 from controller import NonlinearMPC
 from mujoco_plant import MuJoCoCartPolePlant
 
 
-def draw_ghost_horizon(viewer, X_pred: np.ndarray, l: float, rail_z: float) -> None:
-    viewer.user_scn.ngeom = 0
-    # Plot every 3rd horizon step to keep the arc clean and readable
+def screen_to_plane_y0(mx, my, win_w, win_h, cam, fovy_deg):
+    #Raycast a 2D mouse pixel onto the 3D plane y = 0 (where the cart-pole lives).
+    if win_w <= 0 or win_h <= 0:
+        return None
+
+    az = np.deg2rad(cam.azimuth)
+    el = np.deg2rad(cam.elevation)
+
+    # Camera orthonormal basis vectors (MuJoCo spherical camera convention)
+    forward = np.array([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)])
+    cam_pos = cam.lookat - cam.distance * forward
+
+    right = np.cross(forward, np.array([0.0, 0.0, 1.0]))
+    right /= np.linalg.norm(right)
+    up = np.cross(right, forward)
+
+    # Convert mouse pixel to Normalized Device Coordinates in [-1, 1]
+    ndc_x = (2.0 * mx / win_w) - 1.0
+    ndc_y = 1.0 - (2.0 * my / win_h)
+
+    tan_half = np.tan(np.deg2rad(fovy_deg) / 2.0)
+    aspect = win_w / win_h
+
+    ray_dir = forward + (ndc_x * aspect * tan_half) * right + (ndc_y * tan_half) * up
+    ray_dir /= np.linalg.norm(ray_dir)
+
+    # Intersect ray P(t) = cam_pos + t * ray_dir with the y = 0 plane
+    if abs(ray_dir[1]) < 1e-6:
+        return None
+    t = -cam_pos[1] / ray_dir[1]
+    if t <= 0:
+        return None
+
+    hit = cam_pos + t * ray_dir
+    return np.array([hit[0], 0.0, hit[2]])
+
+
+def add_ghost_horizon(scn, X_pred: np.ndarray, l: float, rail_z: float) -> None:
+    #Append cyan 3D prediction spheres directly into the rendered MuJoCo scene
     for k in range(0, X_pred.shape[1], 3):
-        if viewer.user_scn.ngeom >= viewer.user_scn.maxgeom:
+        if scn.ngeom >= scn.maxgeom:
             break
         tip_x = float(X_pred[0, k] + l * np.sin(X_pred[2, k]))
         tip_z = float(rail_z + l * np.cos(X_pred[2, k]))
 
         mujoco.mjv_initGeom(
-            viewer.user_scn.geoms[viewer.user_scn.ngeom],
+            scn.geoms[scn.ngeom],
             type=mujoco.mjtGeom.mjGEOM_SPHERE,
-            size=[0.014, 0, 0],
+            size=[0.013, 0, 0],
             pos=[tip_x, 0.0, tip_z],
             mat=np.eye(3).flatten(),
             rgba=[0.0, 0.9, 1.0, 0.75],
         )
-        viewer.user_scn.ngeom += 1
+        scn.ngeom += 1
 
 
 def main():
@@ -35,48 +71,137 @@ def main():
     plant = MuJoCoCartPolePlant("cartpole.xml", mpc_cfg.dt)
     controller = NonlinearMPC(physics, mpc_cfg)
 
-    # Start hanging straight down 
     state = plant.reset(np.array([0.0, 0.0, np.pi, 0.0]))
     controller.initialize_guess(state)
 
-    solve_times = []
-    print("MuJoCo viewer launching...")
-    print("Tip: Double-click the yellow bob, then hold Ctrl + Right-Drag to poke it!")
+    # --- Initialize GLFW Window & Native MuJoCo OpenGL Renderer ---
+    if not glfw.init():
+        raise RuntimeError("Failed to initialize GLFW.")
 
-    with mujoco.viewer.launch_passive(plant.model, plant.data) as viewer:
-        # Position camera directly in front of the track
-        viewer.cam.lookat[:] = [0.0, 0.0, 0.7]
-        viewer.cam.distance = 3.2
-        viewer.cam.azimuth = 90.0
-        viewer.cam.elevation = -10.0
+    window = glfw.create_window(1280, 720, "NMPC Cart-Pole — MuJoCo 3D", None, None)
+    if not window:
+        glfw.terminate()
+        raise RuntimeError("Failed to create GLFW window.")
 
-        while viewer.is_running():
-            loop_start = time.perf_counter()
+    glfw.make_context_current(window)
+    glfw.swap_interval(1)  # VSync: matches your monitor's native refresh rate smoothly
 
-            # 1. Read live state 
-            state = plant.get_state()
+    cam = mujoco.MjvCamera()
+    opt = mujoco.MjvOption()
+    mujoco.mjv_defaultCamera(cam)
+    mujoco.mjv_defaultOption(opt)
+    cam.lookat[:] = [0.0, 0.0, 0.7]
+    cam.distance = 3.2
+    cam.azimuth = 90.0
+    cam.elevation = -10.0
 
-            # 2. Solve NMPC using the exact same controller.py
-            force, X_pred, solve_ms, _ = controller.compute_control(state)
-            solve_times.append(solve_ms)
+    scn = mujoco.MjvScene(plant.model, maxgeom=1000)
+    ctx = mujoco.MjrContext(plant.model, mujoco.mjtFontScale.mjFONTSCALE_150)
 
-            # 3. Step 3D MuJoCo physics forward by 0.03s (15 x 0.002s substeps)
-            plant.step(force)
+    # --- Mouse State (Hover = Tangible Poke | Right-Drag = Orbit | Scroll = Zoom) ---
+    mouse_state = {
+        "in_window": False,
+        "right_down": False,
+        "last_x": 0.0,
+        "last_y": 0.0,
+        "target_pos": np.array([0.0, -5.0, 0.0]),
+    }
+    cursor_smooth = np.array([0.0, -5.0, 0.0])
 
-            # 4. Draw 3D cyan predicted horizon & refresh viewer
-            draw_ghost_horizon(viewer, X_pred, physics.l, plant.rail_z)
-            viewer.sync()
+    def cursor_enter_cb(win, entered):
+        mouse_state["in_window"] = bool(entered)
+        if not entered:
+            mouse_state["target_pos"] = np.array([0.0, -5.0, 0.0])
 
-            # 5. Pace loop to real-time (1.0x speed)
-            elapsed = time.perf_counter() - loop_start
-            if elapsed < mpc_cfg.dt:
-                time.sleep(mpc_cfg.dt - elapsed)
+    def mouse_button_cb(win, button, action, mods):
+        if button == glfw.MOUSE_BUTTON_RIGHT:
+            mouse_state["right_down"] = (action == glfw.PRESS)
 
-    if solve_times:
-        print(
-            f"Session closed | Avg solve: {np.mean(solve_times):.2f} ms | "
-            f"Max: {np.max(solve_times):.2f} ms"
+    def cursor_pos_cb(win, mx, my):
+        dx = mx - mouse_state["last_x"]
+        dy = my - mouse_state["last_y"]
+        mouse_state["last_x"], mouse_state["last_y"] = mx, my
+        win_w, win_h = glfw.get_window_size(win)
+
+        if mouse_state["right_down"]:
+            mujoco.mjv_moveCamera(
+                plant.model, mujoco.mjtMouse.mjMOUSE_ROTATE_V,
+                dx / win_h, dy / win_h, scn, cam
+            )
+            return
+
+        if mouse_state["in_window"]:
+            hit = screen_to_plane_y0(mx, my, win_w, win_h, cam, plant.model.vis.global_.fovy)
+            if hit is not None:
+                mouse_state["target_pos"] = hit
+
+    def scroll_cb(win, xoffset, yoffset):
+        mujoco.mjv_moveCamera(
+            plant.model, mujoco.mjtMouse.mjMOUSE_ZOOM, 0.0, -0.05 * yoffset, scn, cam
         )
+
+    glfw.set_cursor_enter_callback(window, cursor_enter_cb)
+    glfw.set_mouse_button_callback(window, mouse_button_cb)
+    glfw.set_cursor_pos_callback(window, cursor_pos_cb)
+    glfw.set_scroll_callback(window, scroll_cb)
+
+    # --- Real-Time Simulation Loop (500 Hz Physics | 33 Hz NMPC | Native FPS Render) ---
+    sim_dt = plant.model.opt.timestep
+    mpc_substeps = plant.substeps
+    substep_count = 0
+
+    force, X_pred, solve_ms, _ = controller.compute_control(state)
+    solve_times = [solve_ms]
+    plant.data.ctrl[0] = force
+
+    last_wall = time.perf_counter()
+    accumulator = 0.0
+
+    print("Running! Move your cursor into the pole to poke it. Right-Drag to orbit, Scroll to zoom.")
+
+    while not glfw.window_should_close(window):
+        now = time.perf_counter()
+        # Clamp frame delta so dragging the window never causes a physics spiral
+        accumulator += min(now - last_wall, 0.05)
+        last_wall = now
+
+        while accumulator >= sim_dt:
+            # Smoothly glide the mocap cursor toward the mouse so it never tunnels through the pole
+            if mouse_state["in_window"] and not mouse_state["right_down"]:
+                if cursor_smooth[1] < -1.0:  # Re-entering window: snap into plane cleanly
+                    cursor_smooth = mouse_state["target_pos"].copy()
+                else:
+                    cursor_smooth += 0.25 * (mouse_state["target_pos"] - cursor_smooth)
+            else:
+                cursor_smooth = np.array([0.0, -5.0, 0.0])
+
+            plant.data.mocap_pos[0] = cursor_smooth
+            mujoco.mj_step(plant.model, plant.data)
+            accumulator -= sim_dt
+            substep_count += 1
+
+            # Run NMPC every 15 physics steps (0.03 s = 33.3 Hz)
+            if substep_count >= mpc_substeps:
+                substep_count = 0
+                state = plant.get_state()
+                force, X_pred, solve_ms, _ = controller.compute_control(state)
+                solve_times.append(solve_ms)
+                plant.data.ctrl[0] = force
+
+        # Render at full native monitor FPS
+        fb_w, fb_h = glfw.get_framebuffer_size(window)
+        viewport = mujoco.MjrRect(0, 0, fb_w, fb_h)
+        mujoco.mjv_updateScene(
+            plant.model, plant.data, opt, None, cam, mujoco.mjtCatBit.mjCAT_ALL, scn
+        )
+        add_ghost_horizon(scn, X_pred, physics.l, plant.rail_z)
+        mujoco.mjr_render(viewport, scn, ctx)
+
+        glfw.swap_buffers(window)
+        glfw.poll_events()
+
+    glfw.terminate()
+    print(f"Avg solve: {np.mean(solve_times):.2f} ms | Max: {np.max(solve_times):.2f} ms")
 
 
 if __name__ == "__main__":
