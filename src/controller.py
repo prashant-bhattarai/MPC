@@ -1,7 +1,7 @@
 import time
 import numpy as np
 import casadi as ca
-from config import PhysicsParams, MPCParams
+from src.config import PhysicsParams, MPCParams
 
 #Direct Multiple-Shooting Nonlinear MPC using CasADi
 

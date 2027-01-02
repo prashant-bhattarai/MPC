@@ -3,11 +3,11 @@ import numpy as np
 import mujoco
 import glfw
 
-from config import PhysicsParams, MPCParams, EKFParams
-from controller import NonlinearMPC
-from mujoco_plant import MuJoCoCartPolePlant
-from estimator import ExtendedKalmanFilter
-from run_ekf import plot_ekf_diagnostics
+from src.config import PhysicsParams, MPCParams, EKFParams
+from src.controller import NonlinearMPC
+from src.mujoco_plant import MuJoCoCartPolePlant
+from src.estimator import ExtendedKalmanFilter
+from scripts.run_ekf import plot_ekf_diagnostics
 
 USE_EKF = True      
 PLOT_ON_EXIT = True  
@@ -74,7 +74,7 @@ def main():
     mpc_cfg = MPCParams()
     ekf_cfg = EKFParams()
 
-    plant = MuJoCoCartPolePlant("cartpole.xml", mpc_cfg.dt)
+    plant = MuJoCoCartPolePlant("models/cartpole.xml", mpc_cfg.dt)
     controller = NonlinearMPC(physics, mpc_cfg)
     ekf = ExtendedKalmanFilter(physics, ekf_cfg, mpc_cfg.dt)
 

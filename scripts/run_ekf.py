@@ -1,10 +1,10 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
-from config import PhysicsParams, MPCParams, EKFParams
-from plant import CartPolePlant
-from controller import NonlinearMPC
-from estimator import ExtendedKalmanFilter
+from src.config import PhysicsParams, MPCParams, EKFParams
+from src.plant import CartPolePlant
+from src.controller import NonlinearMPC
+from src.estimator import ExtendedKalmanFilter
 
 
 def run_ekf_simulation():

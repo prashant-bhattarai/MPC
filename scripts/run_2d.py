@@ -2,9 +2,9 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
 
-from config import PhysicsParams, MPCParams
-from plant import CartPolePlant
-from controller import NonlinearMPC
+from src.config import PhysicsParams, MPCParams
+from src.plant import CartPolePlant
+from src.controller import NonlinearMPC
 
 
 def run_simulation():

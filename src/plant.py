@@ -1,5 +1,5 @@
 import numpy as np
-from config import PhysicsParams
+from src.config import PhysicsParams
 
 #Simulated 'Reality' for the nonlinear cart-pole using NumPy + RK4.
 

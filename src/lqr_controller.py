@@ -1,7 +1,7 @@
 import time
 import numpy as np
 from scipy.linalg import expm, solve_discrete_are
-from config import PhysicsParams, MPCParams
+from src.config import PhysicsParams, MPCParams
 
 
 class LinearizedLQR:

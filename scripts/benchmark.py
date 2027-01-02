@@ -1,10 +1,10 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
-from config import PhysicsParams, MPCParams
-from plant import CartPolePlant
-from controller import NonlinearMPC
-from lqr_controller import LinearizedLQR
+from src.config import PhysicsParams, MPCParams
+from src.plant import CartPolePlant
+from src.controller import NonlinearMPC
+from src.lqr_controller import LinearizedLQR
 
 
 def run_trial(controller_type: str, init_state: np.ndarray, duration: float,

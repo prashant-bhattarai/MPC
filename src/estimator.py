@@ -1,6 +1,6 @@
 import numpy as np
 import casadi as ca
-from config import PhysicsParams, EKFParams
+from src.config import PhysicsParams, EKFParams
 
 
 class ExtendedKalmanFilter:
