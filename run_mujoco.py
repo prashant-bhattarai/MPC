@@ -3,11 +3,14 @@ import numpy as np
 import mujoco
 import glfw
 
-from config import PhysicsParams, MPCParams
+from config import PhysicsParams, MPCParams, EKFParams
 from controller import NonlinearMPC
 from mujoco_plant import MuJoCoCartPolePlant
+from estimator import ExtendedKalmanFilter
+from run_ekf import plot_ekf_diagnostics
 
-
+USE_EKF = True      
+PLOT_ON_EXIT = True  
 def screen_to_plane_y0(mx, my, win_w, win_h, cam, fovy_deg):
     #Raycast a 2D mouse pixel onto the 3D plane y = 0 (where the cart-pole lives).
     if win_w <= 0 or win_h <= 0:
@@ -65,20 +68,26 @@ def add_ghost_horizon(scn, X_pred: np.ndarray, l: float, rail_z: float) -> None:
 
 
 def main():
+    rng = np.random.default_rng(42)
+
     physics = PhysicsParams()
     mpc_cfg = MPCParams()
+    ekf_cfg = EKFParams()
 
     plant = MuJoCoCartPolePlant("cartpole.xml", mpc_cfg.dt)
     controller = NonlinearMPC(physics, mpc_cfg)
+    ekf = ExtendedKalmanFilter(physics, ekf_cfg, mpc_cfg.dt)
 
-    state = plant.reset(np.array([0.0, 0.0, np.pi, 0.0]))
-    controller.initialize_guess(state)
+    init_state = np.array([0.0, 0.0, np.pi, 0.0])
+    plant.reset(init_state)
+    ekf.reset(init_state)
+    controller.initialize_guess(init_state)
 
     # --- Initialize GLFW Window & Native MuJoCo OpenGL Renderer ---
     if not glfw.init():
         raise RuntimeError("Failed to initialize GLFW.")
-
-    window = glfw.create_window(1280, 720, "NMPC Cart-Pole — MuJoCo 3D", None, None)
+    title = "NMPC + EKF Cart-Pole — MuJoCo 3D" if USE_EKF else "NMPC Cart-Pole — MuJoCo 3D"
+    window = glfw.create_window(1280, 720, title, None, None)
     if not window:
         glfw.terminate()
         raise RuntimeError("Failed to create GLFW window.")
@@ -145,19 +154,43 @@ def main():
     glfw.set_cursor_pos_callback(window, cursor_pos_cb)
     glfw.set_scroll_callback(window, scroll_cb)
 
-    # --- Real-Time Simulation Loop (500 Hz Physics | 33 Hz NMPC | Native FPS Render) ---
+    true_hist, est_hist, meas_hist, solve_times = [], [], [], []
+
+    def control_tick():
+        true_state = plant.get_state()
+
+        # Simulate noisy position-only encoders 
+        z = np.array([
+            true_state[0] + rng.normal(0.0, ekf_cfg.sigma_x),
+            true_state[2] + rng.normal(0.0, ekf_cfg.sigma_theta),
+        ])
+
+        ctrl_state = ekf.update(z) if USE_EKF else true_state
+        force, X_pred, solve_ms, _ = controller.compute_control(ctrl_state)
+
+        true_hist.append(true_state.copy())
+        est_hist.append(ctrl_state.copy())
+        meas_hist.append(z.copy())
+        solve_times.append(solve_ms)
+
+        plant.data.ctrl[0] = force
+        if USE_EKF:
+            ekf.predict(force)
+
+        return X_pred
+
+    # Frame 0 cold start before entering the real-time loop
+    X_pred = control_tick()
+
     sim_dt = plant.model.opt.timestep
     mpc_substeps = plant.substeps
     substep_count = 0
 
-    force, X_pred, solve_ms, _ = controller.compute_control(state)
-    solve_times = [solve_ms]
-    plant.data.ctrl[0] = force
-
     last_wall = time.perf_counter()
     accumulator = 0.0
 
-    print("Running! Move your cursor into the pole to poke it. Right-Drag to orbit, Scroll to zoom.")
+    mode_label = "BLINDFOLDED (EKF)" if USE_EKF else "FULL STATE"
+    print(f"Running in {mode_label} mode! Hover into the pole to poke it. Close window to view EKF plots.")
 
     while not glfw.window_should_close(window):
         now = time.perf_counter()
@@ -166,9 +199,8 @@ def main():
         last_wall = now
 
         while accumulator >= sim_dt:
-            # Smoothly glide the mocap cursor toward the mouse so it never tunnels through the pole
             if mouse_state["in_window"] and not mouse_state["right_down"]:
-                if cursor_smooth[1] < -1.0:  # Re-entering window: snap into plane cleanly
+                if cursor_smooth[1] < -1.0:  
                     cursor_smooth = mouse_state["target_pos"].copy()
                 else:
                     cursor_smooth += 0.25 * (mouse_state["target_pos"] - cursor_smooth)
@@ -180,13 +212,10 @@ def main():
             accumulator -= sim_dt
             substep_count += 1
 
-            # Run NMPC every 15 physics steps (0.03 s = 33.3 Hz)
+            # Trigger 33.3 Hz EKF + NMPC tick every 15 physics steps
             if substep_count >= mpc_substeps:
                 substep_count = 0
-                state = plant.get_state()
-                force, X_pred, solve_ms, _ = controller.compute_control(state)
-                solve_times.append(solve_ms)
-                plant.data.ctrl[0] = force
+                X_pred = control_tick()
 
         # Render at full native monitor FPS
         fb_w, fb_h = glfw.get_framebuffer_size(window)
@@ -201,8 +230,22 @@ def main():
         glfw.poll_events()
 
     glfw.terminate()
-    print(f"Avg solve: {np.mean(solve_times):.2f} ms | Max: {np.max(solve_times):.2f} ms")
 
+    true_arr = np.array(true_hist)
+    est_arr = np.array(est_hist)
+    meas_arr = np.array(meas_hist)
+
+    print(f"Avg solve: {np.mean(solve_times):.2f} ms | Max: {np.max(solve_times):.2f} ms")
+    if USE_EKF and len(true_arr) > 0:
+        rmse = np.sqrt(np.mean((true_arr - est_arr) ** 2, axis=0))
+        print(
+            f"MuJoCo EKF RMSE -> x: {rmse[0]:.4f} m | x_dot: {rmse[1]:.4f} m/s | "
+            f"theta: {rmse[2]:.4f} rad | theta_dot: {rmse[3]:.4f} rad/s"
+        )
+
+    if PLOT_ON_EXIT and len(true_arr) > 2:
+        t = np.arange(len(true_arr)) * mpc_cfg.dt
+        plot_ekf_diagnostics(t, true_arr, est_arr, meas_arr, mpc_cfg.dt)
 
 if __name__ == "__main__":
     main()

@@ -39,3 +39,13 @@ class MPCParams:
     # Soft constraint (slack) penalties for track boundaries
     w_slack_lin: float = 1000.0
     w_slack_quad: float = 5000.0
+
+@dataclass
+class EKFParams:
+    sigma_x: float = 0.01          # Cart position sensor noise (+/- 1 cm)
+    sigma_theta: float = 0.02      # Pole angle sensor noise (+/- 1.15 deg)
+
+    q_x: float = 1e-4
+    q_xdot: float = 1e-2
+    q_theta: float = 1e-4
+    q_thetadot: float = 5e-2
