@@ -25,7 +25,7 @@ The codebase strictly separates **"Reality" (Plant)** from **"The Brain" (Contro
 
 | Passive Dynamics (`F = 0 N`) | Phase 1: Upright Stabilization |
 | :---: | :---: |
-| ![Passive Fall](assets/mpc_fall.gif) | ![Upright Stabilization](assets/mpc_stabilizer.gif) |
+| ![Passive Fall](assets/mpc_fall.gif) | ![Upright Stabilization](assets/mpc_stabilize.gif) |
 | **Phase 2: Nonlinear Swing-Up + Ghost Horizon** | **Phase 3: Model Mismatch & Mid-Air Pokes** |
 | ![Nonlinear Swing-Up](assets/mpc_swingup.gif) | ![Impulse Disturbance Rejection](assets/impulse_disturbance.gif) |
 
